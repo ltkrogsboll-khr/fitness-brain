@@ -7,8 +7,9 @@
 One row per (date, lift). Re-importing a newer export replaces matching rows and
 adds new ones, so the latest export can simply be fed in again.
 
-Only workouts on or after CUTOFF are kept. The 2017-18 StrongLifts history is
-disregarded on purpose (journal 2026-11-21): the restart is the baseline.
+Every workout is stored, including the 2017-18 history, so the dashboard can
+show it. Progress (--show, stall flags) counts only from CUTOFF: the old numbers
+are disregarded for programming (journal 2026-11-21); the restart is the baseline.
 
 Lives beside log.py, outside the ingest/engine boundary: strength counts as zero
 training load in the policy, so sets and reps never enter sessions.csv.
@@ -20,7 +21,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-CUTOFF = "2026-11-21"          # StrongLifts 5x5 Lite restart
+CUTOFF = "2026-11-21"          # StrongLifts 5x5 Lite restart: progress counts from here
 TARGET_REPS = 5
 STALL_AFTER = 2                # sessions in a row with missed reps -> stall flag
 
@@ -52,7 +53,6 @@ def parse_export(path):
         d = datetime.strptime(r["Date (yyyy/mm/dd)"].strip(), "%Y/%m/%d").date().isoformat()
         if d < CUTOFF:
             old += 1
-            continue
         scheme = (r.get("Sets×Reps") or "").strip()
         if scheme.lower() == "skipped":
             skipped += 1
@@ -105,9 +105,9 @@ def save(rows):
 
 
 def summary(rows):
-    """Per lift: first and latest top set, gain, sessions, stall flag."""
+    """Per lift since CUTOFF: first and latest top set, gain, sessions, stall flag."""
     by = {}
-    for r in sorted(rows, key=lambda r: r["date"]):
+    for r in sorted((r for r in rows if r["date"] >= CUTOFF), key=lambda r: r["date"]):
         by.setdefault(r["lift"], []).append(r)
     out = []
     for lift, rs in by.items():
@@ -142,11 +142,12 @@ def main():
         added = len(keys - {(r["date"], r["lift"]) for r in rows})
         rows = [r for r in rows if (r["date"], r["lift"]) not in keys] + new
         save(rows)
-        print(f"{len(new)} lift rows from {CUTOFF} on ({added} new); "
-              f"ignored {old} rows before the cutoff, {skipped} skipped lifts")
+        print(f"{len(new)} lift rows ({added} new), {old} of them from before the "
+              f"{CUTOFF} restart (stored, not counted as progress); {skipped} skipped lifts")
     if a.show or a.export:
-        days = sorted({r["date"] for r in rows})
-        print(f"\n{len(days)} sessions, {days[0] if days else '-'} to {days[-1] if days else '-'}")
+        days = sorted({r["date"] for r in rows if r["date"] >= CUTOFF})
+        print(f"\nSince the {CUTOFF} restart: {len(days)} sessions, "
+              f"{days[0] if days else '-'} to {days[-1] if days else '-'}")
         for s in summary(rows):
             flag = "  STALLED: missed reps twice running, deload" if s["stalled"] else ""
             print(f"  {s['lift']:<15} {s['first']:>18} -> {s['latest']:<18} "
